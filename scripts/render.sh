@@ -21,7 +21,7 @@ args=("${gpx[@]}" --lang "${LANG_:-en}" --cache-dir "$HERE/cache")
 [[ -n "${TITLE:-}" ]] && args+=(--title "$TITLE")
 [[ "${SUMMIT:-true}" == "true" ]] && args+=(--summit)
 # split the free options like a shell would (quotes allowed), without eval: a colour such as
-# "#DBE64C" would otherwise start a bash comment
+# "#E4572E" would otherwise start a bash comment
 mapfile -t extra < <(python3 -c 'import shlex, sys; sys.stdout.write("".join(a + "\n" for a in shlex.split(sys.argv[1], comments=False)))' "${EXTRA:-}")
 
 theme="${THEME:-wood}"
