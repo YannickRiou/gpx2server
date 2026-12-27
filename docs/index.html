@@ -76,6 +76,8 @@
   .themes label:has(input:checked) { color: var(--ink); font-weight: 700; }
   .themes label:has(input:checked) img { border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent); }
   .themes label:hover img { border-color: var(--accent); }
+  /* aspect ratio of the chosen format, at most 70vh high */
+  #map { width: min(100%, 70vh * var(--ratio)); aspect-ratio: var(--ratio); border: 1px solid var(--border); border-radius: 8px; font-family: inherit; }
   footer { text-align: center; padding: 24px; font-size: 13px; color: var(--muted); }
 </style>
 </head>
@@ -130,6 +132,15 @@
           <option value="auto" id="opt-auto" class="hidden">Auto (tight around the track)</option>
         </select>
       </div>
+    </div>
+    <label class="check"><input type="checkbox" id="contours" checked> Contour lines</label><br>
+    <label class="check"><input type="checkbox" id="framing"> Choose the framing on a map</label>
+    <p class="warn hidden" id="map-error">The map did not load. Check the connection and tick the box again.</p>
+    <div id="framing-block" class="hidden">
+      <p class="hint" id="map-status" role="status"></p>
+      <div id="map"></div>
+      <p class="hint">Move and zoom the map. The render shows this view. It can show a little more on one side to fit the plate.</p>
+      <button type="button" class="ghost" id="fit">Fit to the track</button>
     </div>
     <div class="row" id="png-opts">
       <div><label for="dpi">Resolution (dpi)</label><input type="number" id="dpi" value="300" min="50" max="600"></div>
@@ -211,6 +222,7 @@ function rememberToken() {
 
 // ---- form state ----
 function output() { return document.querySelector("input[name=output]:checked").value; }
+let map, trackLine;          // framing preview, created when first asked for
 function extraArgs() {
   const parts = [];
   const out = output();
@@ -224,7 +236,12 @@ function extraArgs() {
     if (h[0] && h[0] !== "1.5") parts.push("--hold-start " + h[0]);
     if (h[1] && h[1] !== "3") parts.push("--hold-end " + h[1]);
   }
-  // svg: only the shared options (smoothing, despike, free text) below
+  // svg: only the shared options (contours, framing, smoothing, despike, free text) below
+  if (!$("contours").checked) parts.push("--no-contours");
+  if ($("framing").checked && map) {
+    const b = map.getBounds();
+    parts.push("--bbox " + [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()].map(v => v.toFixed(5)).join(" "));
+  }
   if ($("smooth").value) parts.push("--track-smooth " + $("smooth").value);
   if ($("despike").value) parts.push("--despike " + $("despike").value);
   if ($("extra").value.trim()) parts.push($("extra").value.trim());
@@ -244,6 +261,9 @@ function refresh() {
   $("theme-block").classList.toggle("hidden", svg);        // the engraving SVG has no theme
   $("opt-auto").classList.toggle("hidden", anim);          // auto plate shape for png and svg
   if (anim && $("format").value === "auto") $("format").value = "landscape";
+  // proportions of the map window on the plate (the title, the profile and the statistics take the rest)
+  const ratios = anim ? { landscape: 2.66, square: 1.45, portrait: 0.65 } : { landscape: 2.1, square: 1.45, portrait: 1, auto: 1.5 };
+  $("map").style.setProperty("--ratio", ratios[$("format").value]);
   const i = inputs("track.gpx");
   const q = s => /[\s"']/.test(s) ? '"' + s.replace(/"/g, '\\"') + '"' : s;
   const tool = svg ? "gpx2engraving" : png ? "gpx2map" : "gpx2anim";
@@ -255,6 +275,73 @@ function refresh() {
 }
 document.querySelectorAll("input, select").forEach(el => { el.addEventListener("input", refresh); el.addEventListener("change", refresh); });
 refresh();
+
+// ---- framing map ----
+let leafletLoading;
+function loadLeaflet() {
+  const add = (tag, props) => new Promise((resolve, reject) => {
+    const el = Object.assign(document.createElement(tag), props, { onload: resolve });
+    el.onerror = () => { el.remove(); reject(new Error("could not load Leaflet")); };
+    document.head.appendChild(el);
+  });
+  const base = "https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet";
+  return leafletLoading ||= Promise.all([add("link", { rel: "stylesheet", href: base + ".css" }), add("script", { src: base + ".js" })])
+    .catch(e => { leafletLoading = null; throw e; });
+}
+function createMap() {
+  map = L.map("map", { zoomSnap: 0.25, zoomDelta: 0.5 }).setView([46.6, 2.4], 5);
+  L.tileLayer("https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2"
+    + "&STYLE=normal&FORMAT=image/png&TILEMATRIXSET=PM&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}",
+    { maxZoom: 18, attribution: "IGN-F/Géoplateforme" }).addTo(map);
+  map.on("moveend resize", refresh);
+  new ResizeObserver(() => map.invalidateSize()).observe($("map"));
+}
+function fitTrack() {
+  map.invalidateSize();
+  if (trackLine) map.fitBounds(trackLine.getBounds(), { padding: [12, 12] });
+  else map.setView([46.6, 2.4], 5);
+}
+// Draw the chosen files and frame them. Runs again only when the selection changes.
+let drawn;
+async function drawTrack() {
+  const files = $("files").files;
+  if (!map || !$("framing").checked || files === drawn) return;
+  drawn = files;
+  const tracks = await Promise.all(Array.from(files, async f => {
+    const doc = new DOMParser().parseFromString(await f.text(), "application/xml");
+    let pts = doc.getElementsByTagNameNS("*", "trkpt");
+    if (!pts.length) pts = doc.getElementsByTagNameNS("*", "rtept");
+    return Array.from(pts, p => [parseFloat(p.getAttribute("lat")), parseFloat(p.getAttribute("lon"))]).filter(p => p.every(Number.isFinite));
+  }));
+  if (files !== drawn) return;                       // another selection came in meanwhile
+  const step = Math.ceil(tracks.flat().length / 4000) || 1;
+  const lines = tracks.filter(t => t.length).map(t => t.filter((p, i) => i % step === 0 || i === t.length - 1));
+  trackLine?.remove();
+  trackLine = lines.length ? L.polyline(lines, { color: "#E4572E", weight: 3 }).addTo(map) : null;
+  $("map-status").textContent = lines.length ? "" : files.length ? "No track points in the chosen files." : "Choose a GPX file to see the track.";
+  fitTrack();
+}
+$("files").addEventListener("change", drawTrack);
+$("fit").onclick = fitTrack;
+$("framing").addEventListener("change", async () => {
+  const on = $("framing").checked;
+  $("map-error").classList.add("hidden");
+  $("framing-block").classList.toggle("hidden", !on);
+  if (!on) return;
+  try { await loadLeaflet(); }
+  catch (e) {
+    $("framing").checked = false;
+    $("framing-block").classList.add("hidden");
+    $("map-error").classList.remove("hidden");
+    refresh();
+    return;
+  }
+  if (!$("framing").checked) return;
+  if (!map) createMap();
+  map.invalidateSize();
+  await drawTrack();
+  refresh();
+});
 
 // ---- GitHub API ----
 async function gh(method, path, body, token) {
