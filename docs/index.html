@@ -28,6 +28,7 @@
   header .wrap { max-width: 880px; margin: 0 auto; }
   header h1 { font-weight: 700; font-size: 28px; letter-spacing: -.02em; margin: 0 0 6px; }
   header p { margin: 0; opacity: .82; max-width: 660px; }
+  header code { background: transparent; color: inherit; border-color: rgba(255,255,255,.35); }
   main { max-width: 880px; margin: 0 auto; padding: 22px 20px 40px; display: grid; gap: 16px; }
   section { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 18px 20px; box-shadow: var(--shadow); }
   h2 { font-weight: 650; font-size: 16px; letter-spacing: -.01em; margin: 0 0 14px; }
@@ -53,12 +54,20 @@
   button.ghost { background: transparent; color: var(--accent); border: 1px solid var(--border); border-radius: 9px; padding: 9px 15px; font: inherit; font-weight: 600; cursor: pointer; }
   button.ghost:hover { border-color: var(--accent); }
   pre { background: var(--code-bg); color: var(--code-ink); border-radius: 9px; padding: 12px 14px; font-size: 12.5px; font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; overflow-x: auto; white-space: pre-wrap; word-break: break-all; margin: 8px 0 0; }
-  #log { min-height: 78px; }
+  main > * { min-width: 0; }
+  #log { min-height: 78px; max-height: 320px; overflow-y: auto; }
   #log a { color: var(--code-ok); }
   #log .ok { color: var(--code-ok); } #log .err { color: var(--danger); }
   a { color: var(--accent); font-weight: 600; text-decoration: none; }
   a:hover { text-decoration: underline; }
-  .hidden { display: none; }
+  .hidden { display: none !important; }
+  .warn { color: var(--danger); font-size: 13.5px; margin: 8px 0 0; }
+  #progress { margin: 10px 0 0; font-size: 13.5px; color: var(--muted); }
+  #result figure { margin: 14px 0 0; }
+  #result img, #result video { display: block; max-width: 100%; max-height: 70vh; margin-bottom: 6px; border: 1px solid var(--border); border-radius: 8px; }
+  #result img { background: #FFFFFF; }
+  details { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 14px 20px; box-shadow: var(--shadow); }
+  summary { cursor: pointer; font-weight: 650; }
   #usage { margin-top: 10px; font-size: 13px; color: var(--muted); min-height: 18px; }
   .themes { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 8px; margin-bottom: 6px; }
   .themes label { margin: 0; cursor: pointer; text-align: center; font-size: 12px; font-weight: 500; color: var(--muted); }
@@ -75,25 +84,16 @@
   <div class="wrap">
     <h1>gpx2server</h1>
     <p>Turn a GPX hike into a themed map (PNG), an animation (GIF, MP4), or a laser-ready SVG for
-       engraving, rendered by GitHub Actions. The GPX goes through a secret gist that is deleted once
-       the run is over; nothing is committed.</p>
+       engraving. The render runs in your browser, so the GPX file stays on your device. Only the map
+       extent is requested from the IGN servers (and from OpenStreetMap with <code>--water osm</code>).
+       Maps use IGN data and cover France.</p>
   </div>
 </header>
 <main>
   <section>
-    <h2>GitHub access</h2>
-    <label for="token">Personal access token <span class="hint">classic, scopes <code>repo</code>, <code>gist</code> and <code>user</code> · workflow of <span id="repo-name"></span></span></label>
-    <input type="password" id="token" placeholder="ghp_…" autocomplete="off">
-    <label class="check"><input type="checkbox" id="remember"> Remember the token in this browser only</label>
-    <p id="usage">Public-repo runs use <strong>unlimited free</strong> Actions minutes. Enter a token to check your account.</p>
-  </section>
-
-  <section>
     <h2>Track</h2>
     <label for="files">GPX file(s) <span class="hint">several files are merged into one multi-day trip</span></label>
     <input type="file" id="files" accept=".gpx,application/gpx+xml" multiple>
-    <label for="urls">…or URL(s) <span class="hint">one per line; Dropbox and Google Drive share links work</span></label>
-    <textarea id="urls" placeholder="https://…"></textarea>
     <div class="row">
       <div>
         <label for="title">Title <span class="hint">default: track name from the GPX</span></label>
@@ -115,6 +115,7 @@
       <label><input type="radio" name="output" value="gif"> GIF animation</label>
       <label><input type="radio" name="output" value="svg"> SVG for laser</label>
     </div>
+    <p class="warn hidden" id="no-mp4">This browser cannot encode MP4. Choose GIF animation, or render on GitHub Actions (below).</p>
     <div id="theme-block">
       <label>Theme <span class="hint">previews rendered by gpx2map on the same hike</span></label>
       <div id="themes" class="themes"></div>
@@ -151,14 +152,30 @@
 
   <section>
     <h2>Run</h2>
-    <button class="cta" id="go">Render on GitHub Actions</button>
+    <button class="cta" id="go">Render in this browser</button>
+    <button class="ghost hidden" id="cancel">Cancel</button>
     <button class="ghost" id="clear">Clear log</button>
+    <p class="warn hidden" id="no-wasm">This browser cannot run the renderer (module workers and WebAssembly are needed). Update it, or render on GitHub Actions (below).</p>
+    <p id="progress" role="status">The first render downloads the Python runtime (several tens of MB).</p>
     <pre id="log"></pre>
+    <div id="result"></div>
   </section>
-</main>
-<footer>gpx2server · gpx2map · gpx2anim · gpx2core · gpx2engraving — MIT</footer>
 
-<script src="https://cdn.jsdelivr.net/npm/fflate@0.8.2/umd/index.js"></script>
+  <details id="actions">
+    <summary>Render on GitHub Actions instead (needs a token)</summary>
+    <p class="hint">Useful on a slow device, for a very long video, or for tracks given as URLs. The GPX files go
+       through a secret gist that is deleted once the run is over.</p>
+    <label for="token">Personal access token <span class="hint">classic, scopes <code>repo</code>, <code>gist</code> and <code>user</code>, workflow of <span id="repo-name"></span></span></label>
+    <input type="password" id="token" placeholder="ghp_…" autocomplete="off">
+    <label class="check"><input type="checkbox" id="remember"> Remember the token in this browser only</label>
+    <p id="usage">Public-repo runs use <strong>unlimited free</strong> Actions minutes. Enter a token to check your account.</p>
+    <label for="urls">URL(s) <span class="hint">used when no file is chosen, one per line; Dropbox and Google Drive share links work</span></label>
+    <textarea id="urls" placeholder="https://…"></textarea>
+    <p><button class="cta" id="gh-go">Render on GitHub Actions</button></p>
+  </details>
+</main>
+<footer>gpx2server, gpx2map, gpx2anim, gpx2core, gpx2engraving. MIT license.</footer>
+
 <script>
 const THEMES = ["wood","paper","ink","topo","monoblue","pastel","forest","ocean","terracotta","copper","sunset","autumn","noir","midnight","blueprint","emerald","neon","satellite"];
 const $ = id => document.getElementById(id);
@@ -171,13 +188,11 @@ const REPO = (() => {
   return m && seg ? `${m[1]}/${seg}` : "YannickRiou/gpx2server";
 })();
 $("repo-name").textContent = REPO;
-const PREVIEWS = `https://raw.githubusercontent.com/${REPO.split("/")[0]}/gpx2map/main/examples/ayguelongue_`;
-
 // theme thumbnails (the gpx2map gallery)
 THEMES.forEach((t, i) => {
   const l = document.createElement("label");
   l.innerHTML = `<input type="radio" name="theme" value="${t}" ${i === 0 ? "checked" : ""}>` +
-                `<img src="${PREVIEWS}${t}.png" alt="${t}" loading="lazy" title="${t}">${t}`;
+                `<img src="themes/${t}.png" alt="${t}" loading="lazy" title="${t}">${t}`;
   $("themes").appendChild(l);
 });
 function theme() { return document.querySelector("input[name=theme]:checked").value; }
@@ -249,9 +264,22 @@ async function gh(method, path, body, token) {
   });
   if (!r.ok && r.status !== 204) {
     let detail = ""; try { detail = (await r.json()).message || ""; } catch (e) {}
-    throw new Error(`${method} ${path}: HTTP ${r.status} ${detail}`);
+    throw Object.assign(new Error(`${method} ${path}: HTTP ${r.status} ${detail}`), { status: r.status });
   }
   return r.status === 204 ? null : r.json();
+}
+
+// Reads made while the run is going on: retry network and server errors, since giving up
+// deletes the gist that the run may still be reading.
+async function ghRetry(path, token) {
+  for (let i = 1; ; i++) {
+    try { return await gh("GET", path, null, token); }
+    catch (e) {
+      if ((e.status && e.status < 500 && e.status !== 429) || i > 5) throw e;
+      log(`${e.message}. Retrying (${i}/5)…`);
+      await sleep(10000 * i);
+    }
+  }
 }
 
 // ---- Actions usage / remaining minutes ----
@@ -265,13 +293,13 @@ async function loadUsage(token) {
       const inc = b.included_minutes || 0, used = b.total_minutes_used || 0;
       const left = Math.max(0, inc - used);
       const paid = b.total_paid_minutes_used || 0;
-      detail = ` — private-repo minutes this cycle: ${used} of ${inc} used, ${left} left`
+      detail = ` Private-repo minutes this cycle: ${used} of ${inc} used, ${left} left`
              + (paid ? `, plus ${paid} paid` : "") + ".";
     } catch (e) {
-      detail = " — add the “user” scope to the token to also show your private-repo minute balance.";
+      detail = " Add the “user” scope to the token to also show your private-repo minute balance.";
     }
     $("usage").innerHTML = `Signed in as <strong>${me.login}</strong>. Runs on this public repo are `
-      + `<strong>free and unlimited</strong>` + detail;
+      + `<strong>free and unlimited</strong>.` + detail;
   } catch (e) {
     $("usage").textContent = "Could not read the account with this token: " + e.message;
   }
@@ -284,7 +312,7 @@ function scheduleUsage() {
   usageTimer = setTimeout(() => loadUsage(t), 700);
 }
 $("token").addEventListener("input", scheduleUsage);
-if ($("token").value.trim().length >= 20) loadUsage($("token").value.trim());
+$("actions").addEventListener("toggle", () => { if ($("actions").open) scheduleUsage(); });
 
 // ---- log ----
 function log(msg, cls) {
@@ -300,12 +328,24 @@ function logLink(text, href, download) {
 }
 $("clear").onclick = () => { $("log").textContent = ""; };
 
+let fflateLoading;
+function loadFflate() {
+  return fflateLoading ||= new Promise((resolve, reject) => {
+    const s = document.createElement("script");
+    s.src = "https://cdn.jsdelivr.net/npm/fflate@0.8.2/umd/index.js";
+    s.onload = resolve;
+    s.onerror = () => { fflateLoading = null; s.remove(); reject(new Error("could not load the unzip library")); };
+    document.head.appendChild(s);
+  });
+}
+
 // Fetch the artifact zip with the token, unzip it in the browser and offer the files themselves.
 async function offerFiles(repo, artifact, token) {
   const r = await fetch(`${api}/repos/${repo}/actions/artifacts/${artifact.id}/zip`, {
     headers: { Authorization: "Bearer " + token, Accept: "application/vnd.github+json" },
   });
   if (!r.ok) throw new Error("HTTP " + r.status);
+  await loadFflate();
   const zip = fflate.unzipSync(new Uint8Array(await r.arrayBuffer()));
   for (const [name, data] of Object.entries(zip)) {
     if (!data.length) continue;
@@ -344,14 +384,15 @@ async function uploadGist(files, token) {
 
 // ---- run ----
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-$("go").onclick = async () => {
+$("gh-go").onclick = async () => {
+  $("log").scrollIntoView({ block: "center" });
   const token = $("token").value.trim(), repo = REPO;
   if (!token) { log("A personal access token is needed (classic, scopes repo + gist + user).", "err"); return; }
   const files = Array.from($("files").files);
   const urls = $("urls").value.split(/\s+/).filter(Boolean);
   if (!files.length && !urls.length) { log("Choose a GPX file or give a URL.", "err"); return; }
   rememberToken();
-  $("go").disabled = true;
+  $("gh-go").disabled = true;
   let gistId = null;
   try {
     let source;
@@ -366,21 +407,21 @@ $("go").onclick = async () => {
     let run = null;
     for (let i = 0; i < 30 && !run; i++) {
       await sleep(5000);
-      const rs = await gh("GET", `/repos/${repo}/actions/runs?event=workflow_dispatch&per_page=5`, null, token);
+      const rs = await ghRetry(`/repos/${repo}/actions/runs?event=workflow_dispatch&per_page=5`, token);
       run = (rs.workflow_runs || []).find(r => new Date(r.created_at).getTime() >= started - 90000);
     }
     if (!run) throw new Error("run not found; check the Actions tab");
-    logLink("Run #" + run.run_number + " — open on GitHub", run.html_url);
+    logLink("Run #" + run.run_number + ", open on GitHub", run.html_url);
     let status = run.status;
     while (status !== "completed") {
       await sleep(15000);
-      const r = await gh("GET", `/repos/${repo}/actions/runs/${run.id}`, null, token);
+      const r = await ghRetry(`/repos/${repo}/actions/runs/${run.id}`, token);
       if (r.status !== status) { status = r.status; log("Status: " + status); }
       run = r;
     }
     log("Finished: " + run.conclusion, run.conclusion === "success" ? "ok" : "err");
     if (run.conclusion === "success") {
-      const arts = await gh("GET", `/repos/${repo}/actions/runs/${run.id}/artifacts`, null, token);
+      const arts = await ghRetry(`/repos/${repo}/actions/runs/${run.id}/artifacts`, token);
       for (const a of arts.artifacts || []) {
         log(`Artifact ${a.name}, ${(a.size_in_bytes / 1e6).toFixed(1)} MB zipped, kept until ${new Date(a.expires_at).toLocaleDateString()}`);
         logLink(`Download ${a.name}.zip`, `https://github.com/${repo}/actions/runs/${run.id}/artifacts/${a.id}`);
@@ -397,8 +438,95 @@ $("go").onclick = async () => {
       try { await gh("DELETE", "/gists/" + gistId, null, token); log("Gist deleted.", "ok"); }
       catch (e) { log("Could not delete the gist: " + e.message, "err"); }
     }
-    $("go").disabled = false;
+    $("gh-go").disabled = false;
   }
+};
+
+// ---- render in the browser ----
+const moduleWorkers = (() => {
+  let supported = false;
+  try { new Worker("data:,", { get type() { supported = true; return "module"; } }).terminate(); } catch (e) {}
+  return supported;
+})();
+const canRender = moduleWorkers && typeof WebAssembly === "object";
+const canEncode = typeof VideoEncoder !== "undefined";
+let worker = null, timer, resultUrls = [];
+
+$("no-wasm").classList.toggle("hidden", canRender);
+$("go").disabled = !canRender;
+function capabilities() { $("no-mp4").classList.toggle("hidden", canEncode || output() !== "mp4"); }
+document.querySelectorAll("input[name=output]").forEach(el => el.addEventListener("change", capabilities));
+capabilities();
+
+function progress(text) { $("progress").textContent = text; }
+function finish(text) {
+  clearInterval(timer);
+  progress(text);
+  $("go").disabled = false;
+  $("cancel").classList.add("hidden");
+}
+function stopWorker() { if (worker) worker.terminate(); worker = null; }
+
+function showResult(files) {
+  for (const { name, data } of files) {
+    const ext = name.split(".").pop().toLowerCase();
+    const type = { png: "image/png", gif: "image/gif", svg: "image/svg+xml", mp4: "video/mp4" }[ext] || "application/octet-stream";
+    const url = URL.createObjectURL(new Blob([data], { type }));
+    resultUrls.push(url);
+    const figure = document.createElement("figure");
+    const view = document.createElement(ext === "mp4" ? "video" : "img");
+    view.src = url;
+    if (ext === "mp4") { view.controls = true; view.playsInline = true; } else view.alt = name;
+    const a = document.createElement("a");
+    a.href = url; a.download = name; a.textContent = `Save ${name} (${(data.length / 1e6).toFixed(1)} MB)`;
+    if (type !== "application/octet-stream") figure.appendChild(view);
+    figure.appendChild(a);
+    $("result").appendChild(figure);
+  }
+}
+
+$("go").onclick = () => {
+  const files = Array.from($("files").files);
+  if (!files.length) { log("Choose a GPX file.", "err"); return; }
+  if (output() === "mp4" && !canEncode) { log("This browser cannot encode MP4. Choose GIF animation.", "err"); return; }
+  resultUrls.forEach(URL.revokeObjectURL);
+  resultUrls = [];
+  $("result").textContent = "";
+  $("go").disabled = true;
+  $("cancel").classList.remove("hidden");
+
+  const started = Date.now();
+  const elapsed = () => Math.round((Date.now() - started) / 1000) + " s";
+  let step = "Starting…";
+  clearInterval(timer);
+  timer = setInterval(() => progress(`${step} ${elapsed()}`), 1000);
+  progress(step);
+
+  const fail = (text, detail) => {
+    if (detail) log(detail, "err");
+    log(text, "err");
+    finish("Render failed: " + text);
+  };
+  if (!worker) worker = new Worker("worker.js", { type: "module" });
+  worker.onerror = e => { stopWorker(); fail(e.message || "The renderer stopped (not enough memory, or a failed download)."); };
+  worker.onmessage = ({ data }) => {
+    if (data.type === "log") log(data.text);
+    else if (data.type === "progress") { step = data.text; log(step); progress(`${step} ${elapsed()}`); }
+    else if (data.type === "error") fail(data.text, data.detail);
+    else {
+      showResult(data.files);
+      log(`Done in ${elapsed()}.`, "ok");
+      finish(`Done in ${elapsed()}.`);
+    }
+  };
+  const { gpx, ...options } = inputs("");
+  worker.postMessage({ ...options, files });
+};
+
+$("cancel").onclick = () => {
+  stopWorker();
+  log("Cancelled.", "err");
+  finish("Cancelled. The next render loads the runtime again.");
 };
 </script>
 </body>
